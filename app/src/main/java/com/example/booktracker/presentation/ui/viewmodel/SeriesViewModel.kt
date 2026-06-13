@@ -9,22 +9,47 @@ import com.example.booktracker.data.model.Volume
 import com.example.booktracker.data.model.VolumeToInsert
 import com.example.booktracker.data.model.VolumeToUpdate
 import com.example.booktracker.data.repository.SeriesRepository
+import com.example.booktracker.utils.NetworkHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
+import kotlinx.datetime.toLocalDateTime
 import javax.inject.Inject
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 @HiltViewModel
-class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRepository) :
+class SeriesViewModel @Inject constructor(
+    private val seriesRepository: SeriesRepository,
+    private val networkHelper: NetworkHelper
+) :
     ViewModel() {
 
-    private val _volumes = MutableStateFlow<List<Volume>>(emptyList())
-    val volumes: StateFlow<List<Volume>> = _volumes
+    private val _isOnline = networkHelper.isOnlineFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = networkHelper.isOnline()
+    )
+    val isOnline: StateFlow<Boolean> = _isOnline
+
+    private val _remoteVolumes = MutableStateFlow<List<Volume>>(emptyList())
+    private val _localVolumes = MutableStateFlow<List<Volume>>(emptyList())
+
+    val volumes: StateFlow<List<Volume>> = combine(_isOnline, _remoteVolumes, _localVolumes) { online, remote, local ->
+        if (online && remote.isNotEmpty()) remote else local
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dataSource: StateFlow<String> = combine(_isOnline, _remoteVolumes) { online, remote ->
+        if (online && remote.isNotEmpty()) "SUPABASE" else "ROOM"
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "ROOM")
 
     private val _seriesRefreshFlag = MutableStateFlow(false)
     val seriesRefreshFlag: StateFlow<Boolean> = _seriesRefreshFlag
@@ -41,31 +66,55 @@ class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRe
     private val _volume = MutableStateFlow<Volume?>(null)
     val volume: StateFlow<Volume?> = _volume
 
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage
+
+    private var volumesJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            _isOnline.collect { online ->
+                // Clear state on connection change to ensure fresh view from new source
+                _remoteVolumes.value = emptyList()
+                
+                // If we are currently showing a series, reload its details
+                _series.value?.id?.let { id ->
+                    loadSeriesDetails(seriesId = id)
+                }
+            }
+        }
+    }
+
     fun selectVolumeById(volumeId: Int) {
-        val selectedVolume = _volumes.value.find { it.id == volumeId }
+        val selectedVolume = volumes.value.find { it.id == volumeId }
         if (selectedVolume != null) {
             _volume.value = selectedVolume
         } else {
-            Log.e("SeriesViewModel", "Volume with ID $volumeId not found in _volumes.")
+            Log.e("SeriesViewModel", "Volume with ID $volumeId not found in volumes.")
         }
     }
 
     fun onVolumeSelected(seriesId: Int, volumeId: Int, onComplete: () -> Unit) {
-        _volumes.value = emptyList()
         viewModelScope.launch {
-            fetchVolumes(seriesId)
-            _volumes.collect { volumes ->
-                if (volumes.isNotEmpty()) {
+            seriesRepository.getLocalVolumes(seriesId).collect { volumesList ->
+                if (volumesList.isNotEmpty()) {
+                    _localVolumes.value = volumesList
                     selectVolumeById(volumeId)
                     onComplete()
                     cancel()
                 }
             }
         }
+        if (networkHelper.isOnline()) {
+            viewModelScope.launch {
+                val remote = seriesRepository.getVolumes(seriesId)
+                _remoteVolumes.value = remote
+            }
+        }
     }
 
     fun selectVolume(index: Int) {
-        _volume.value = _volumes.value[index]
+        _volume.value = volumes.value[index]
     }
 
     fun clearSelectedVolume() {
@@ -85,7 +134,8 @@ class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRe
     }
 
     fun clearVolumeList() {
-        _volumes.value = emptyList()
+        _localVolumes.value = emptyList()
+        _remoteVolumes.value = emptyList()
     }
 
     fun fetchSeriesInfo(seriesId: Int) {
@@ -107,14 +157,41 @@ class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRe
     }
 
     fun loadSeriesDetails(series: Series? = null, seriesId: Int) {
-        viewModelScope.launch {
-            runCatching {
-                if (series != null) {
-                    _series.value = series
-                } else {
-                    _series.value = seriesRepository.getSeriesById(seriesId)
+        volumesJob?.cancel()
+        volumesJob = viewModelScope.launch {
+            seriesRepository.getLocalVolumes(seriesId).collectLatest { localVolumes ->
+                _localVolumes.value = localVolumes
+                // Update selected volume if it exists
+                _volume.value?.let { current ->
+                    _volume.value = localVolumes.find { it.id == current.id }
                 }
-                _volumes.value = seriesRepository.getVolumes(seriesId)
+            }
+        }
+
+        viewModelScope.launch {
+            if (series != null) {
+                _series.value = series
+            } else {
+                val localSeries = seriesRepository.getLocalSeriesById(seriesId)
+                if (localSeries != null) {
+                    _series.value = localSeries
+                }
+            }
+
+            if (!networkHelper.isOnline()) {
+                Log.d("SeriesViewModel", "Offline: Skipping network fetch for series $seriesId")
+                return@launch
+            }
+
+            runCatching {
+                // Fetch volumes - will update Room via repository
+                val remote = seriesRepository.getVolumes(seriesId)
+                _remoteVolumes.value = remote
+
+                // Refresh basic series info
+                val refreshedSeries = seriesRepository.getSeriesById(seriesId)
+                _series.value = refreshedSeries
+
                 _seriesInfo.value = seriesRepository.getSeriesInfo(seriesId)
             }.onFailure {
                 Log.e("SeriesViewModel", "Error loading series details for seriesId $seriesId", it)
@@ -127,7 +204,7 @@ class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRe
         viewModelScope.launch {
             try {
                 val volumeList = seriesRepository.getVolumes(seriesId)
-                _volumes.value = volumeList
+                _remoteVolumes.value = volumeList
             } catch (e: Exception) {
                 Log.e("SeriesViewModel", "Error fetching volumes", e)
             }
@@ -164,72 +241,41 @@ class SeriesViewModel @Inject constructor(private val seriesRepository: SeriesRe
     }
 
     fun onUserVolumeInsert(volumeToInsert: VolumeToInsert) {
+        _errorMessage.value = null
         viewModelScope.launch {
             try {
-                val result = seriesRepository.insertUserVolume(volumeToInsert)
-                refreshVolume(
-                    result,
-                    volumeToInsert.volume_id,
-                    volumeToInsert.times_read,
-                    volumeToInsert.owned,
-                )
+                seriesRepository.insertUserVolume(volumeToInsert)
                 _seriesRefreshFlag.value = true
             } catch (e: Exception) {
                 Log.e("error", "error inserting the volume")
+                _errorMessage.value = "Failed to update volume."
             }
         }
     }
 
     fun onUserVolumeUpdate(volumeToUpdate: VolumeToUpdate) {
-        Log.d("UpdatePayload", volumeToUpdate.toString())
+        _errorMessage.value = null
         viewModelScope.launch {
             try {
-                val result = seriesRepository.updateUserVolume(volumeToUpdate)
-                refreshVolume(
-                    volumeToUpdate.id,
-                    volumeToUpdate.volume_id,
-                    volumeToUpdate.times_read,
-                    volumeToUpdate.owned,
-                    volumeToUpdate.rating
-                )
-                _seriesRefreshFlag.value = result
+                seriesRepository.updateUserVolume(volumeToUpdate)
+                _seriesRefreshFlag.value = true
             } catch (e: Exception) {
                 Log.e("error", "error updating the volume")
+                _errorMessage.value = "Failed to update volume."
             }
         }
     }
 
     fun onUserVolumeDelete(userVolumeId: Int, volumeId: Int) {
+        _errorMessage.value = null
         viewModelScope.launch {
             try {
-                val result = seriesRepository.deleteUserVolume(userVolumeId)
-                refreshVolume(
-                    userVolumeId,
-                    volumeId,
-                    0,
-                    false,
-                )
-                _seriesRefreshFlag.value = result
-
+                seriesRepository.deleteUserVolume(userVolumeId)
+                _seriesRefreshFlag.value = true
             } catch (e: Exception) {
                 Log.e("error", "error deleting the volume")
+                _errorMessage.value = "Failed to delete volume."
             }
         }
-    }
-
-    private fun refreshVolume(userVolumeId: Int?, volumeId: Int, timesRead: Int, owned: Boolean, rating: Int? = null) {
-        val updatedVolumesList = _volumes.value.map {volume ->
-            if (volume.id == volumeId) {
-                volume.copy(
-                    times_read = timesRead,
-                    owned = owned,
-                    user_volume_id = if (owned || timesRead > 0) userVolumeId else null,
-                    read_date = Clock.System.todayIn(TimeZone.currentSystemDefault()),
-                    rating = if (owned || timesRead > 0) rating else null
-                )
-            } else volume
-        }
-        _volumes.value = updatedVolumesList
-        _volume.value = updatedVolumesList.find { it.id == volumeId }
     }
 }

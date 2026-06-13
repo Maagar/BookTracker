@@ -10,7 +10,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,6 +44,7 @@ fun SeriesScreen(
     val series by seriesViewModel.series.collectAsState()
     val seriesInfo by seriesViewModel.seriesInfo.collectAsState()
     val volumes by seriesViewModel.volumes.collectAsState()
+    val dataSource by seriesViewModel.dataSource.collectAsState()
     val seriesTabsState by seriesViewModel.seriesTabsState.collectAsState()
     val totalVolumes = volumes.size
     val readVolumes = volumes.count { it.times_read > 0 }
@@ -75,7 +78,16 @@ fun SeriesScreen(
                 modifier = Modifier.padding(8.dp),
                 verticalArrangement = Arrangement.Top,
             ) {
-                series?.let { SeriesHeader(it, seriesInfo) }
+                series?.let {
+                    SeriesHeader(it, seriesInfo)
+
+                    Text(
+                        text = "SOURCE: $dataSource",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (dataSource == "SUPABASE") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(4.dp)
+                    )
+                }
 
                 val readingProgress =
                     if (totalVolumes > 0) readVolumes.toFloat() / totalVolumes.toFloat() else 0f

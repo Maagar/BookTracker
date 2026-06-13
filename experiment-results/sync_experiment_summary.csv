@@ -1,0 +1,6 @@
+strategy,total,converged,convergence_rate,lost_updates
+CRDT,250,250,1.0000,0
+MAX_WINS,250,182,0.7280,68
+HYBRID,250,149,0.5960,131
+LWW,250,138,0.5520,172
+CLIENT_WINS,250,113,0.4520,137

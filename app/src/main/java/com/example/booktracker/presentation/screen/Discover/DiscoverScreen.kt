@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.booktracker.presentation.screen.Discover.component.DiscoverSkeleton
 import com.example.booktracker.presentation.screen.Discover.component.SeriesListItem
 import com.example.booktracker.presentation.screen.Discover.component.SeriesSearchBar
 import com.example.booktracker.presentation.ui.viewmodel.SeriesViewModel
@@ -34,6 +35,7 @@ fun DiscoverScreen(
 ) {
 
     val seriesList by discoverViewModel.series.collectAsState()
+    val isInitialLoading by discoverViewModel.isInitialLoading.collectAsState()
     val listState = rememberLazyListState()
 
     val query by discoverViewModel.query.collectAsState()
@@ -71,6 +73,9 @@ fun DiscoverScreen(
             discoverViewModel.fetchSeries()
         }, isRefreshing = isRefreshing)
         {
+            if (isInitialLoading && seriesList.isEmpty()) {
+                DiscoverSkeleton()
+            } else {
             LazyColumn(
                 verticalArrangement = Arrangement.Top,
                 state = listState,
@@ -99,6 +104,7 @@ fun DiscoverScreen(
                         })
                     HorizontalDivider(modifier = Modifier.padding(8.dp))
                 }
+            }
             }
         }
 

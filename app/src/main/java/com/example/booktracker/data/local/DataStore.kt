@@ -16,6 +16,7 @@ object UserPreferencesKeys {
     val TOKEN = stringPreferencesKey("token")
     val SORT_BY_DATE = stringPreferencesKey("sort_by_date")
     val SHOW_FINISHED = stringPreferencesKey("show_finished")
+    val SYNC_STRATEGY = stringPreferencesKey("sync_strategy")
 }
 
 @Singleton
@@ -37,6 +38,9 @@ class UserPreferences @Inject constructor(
     val showFinished: Flow<Boolean> = context.dataStore.data
         .map { prefs -> prefs[UserPreferencesKeys.SHOW_FINISHED]?.toBoolean() ?: false }
 
+    val syncStrategy: Flow<String> = context.dataStore.data
+        .map { prefs -> prefs[UserPreferencesKeys.SYNC_STRATEGY] ?: "LWW" }
+
     suspend fun saveUserSession(token: String) {
         context.dataStore.edit { prefs ->
             prefs[UserPreferencesKeys.TOKEN] = token
@@ -52,6 +56,12 @@ class UserPreferences @Inject constructor(
     suspend fun saveShowFinished(showFinished: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[UserPreferencesKeys.SHOW_FINISHED] = showFinished.toString()
+        }
+    }
+
+    suspend fun saveSyncStrategy(strategy: String) {
+        context.dataStore.edit { prefs ->
+            prefs[UserPreferencesKeys.SYNC_STRATEGY] = strategy
         }
     }
 

@@ -10,6 +10,9 @@
 .DS_Store
 /build
 /captures
+
+# Supabase schema dumps (local reference only — do not push)
+/supabase/
 .externalNativeBuild
 .cxx
 local.properties

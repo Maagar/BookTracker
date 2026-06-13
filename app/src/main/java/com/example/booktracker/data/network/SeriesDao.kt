@@ -16,6 +16,7 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 class SeriesDao @Inject constructor(private val supabaseClient: SupabaseClient) {
@@ -164,4 +165,14 @@ class SeriesDao @Inject constructor(private val supabaseClient: SupabaseClient) 
                 e.message?.let { Log.e("InsertError", it) }
             }.getOrDefault(false)
         }
+
+    suspend fun syncVolumesLww(payload: String): String = withContext(Dispatchers.IO) {
+        val response = supabaseClient.postgrest.rpc("sync_volumes_lww", mapOf("payload" to Json.parseToJsonElement(payload)))
+        response.data
+    }
+
+    suspend fun syncVolumesMaxWins(payload: String): String = withContext(Dispatchers.IO) {
+        val response = supabaseClient.postgrest.rpc("sync_volumes_max_wins", mapOf("payload" to Json.parseToJsonElement(payload)))
+        response.data
+    }
 }

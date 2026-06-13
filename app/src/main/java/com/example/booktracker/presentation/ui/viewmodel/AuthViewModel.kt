@@ -3,6 +3,7 @@ package com.example.booktracker.presentation.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.booktracker.data.repository.AuthenticationRepository
+import com.example.booktracker.data.repository.SeriesRepository
 import com.example.booktracker.presentation.ui.UserState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -17,7 +18,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
-    private val authenticationRepository: AuthenticationRepository
+    private val authenticationRepository: AuthenticationRepository,
+    private val seriesRepository: SeriesRepository
 ): ViewModel() {
     private val _email = MutableStateFlow("")
     val email:Flow<String> = _email
@@ -110,10 +112,12 @@ class AuthViewModel @Inject constructor(
             _isSignedIn.value = authenticationRepository.isUserSignedIn()
         }
     }
-    
+
     fun onSignOut() {
         viewModelScope.launch {
             authenticationRepository.signOut()
+            // Wipe the local cache so the next account never sees the previous user's data.
+            seriesRepository.clearLocalData()
         }
     }
 }

@@ -43,11 +43,18 @@ class AuthenticationRepositoryImpl @Inject constructor(
     override suspend fun isUserSignedIn(): Boolean {
         val userSession = userPreferences.userSession.firstOrNull()
         return if (userSession != null && userSession.token.isNotEmpty()) {
-            runCatching {
+            val result = runCatching {
                 auth.retrieveUser(userSession.token)
                 auth.refreshCurrentSession()
                 saveToken()
-            }.isSuccess
+                true
+            }
+            // If it's a network error, assume they are still signed in (don't log out)
+            result.getOrElse { e ->
+                val isNetworkError = e is java.io.IOException || e.cause is java.io.IOException || 
+                                    e.toString().contains("Unable to resolve host")
+                isNetworkError // Return true if it's just a network error
+            }
         } else {
             false
         }
@@ -63,8 +70,13 @@ class AuthenticationRepositoryImpl @Inject constructor(
                 if (refreshedAccessToken != null) {
                     userPreferences.saveUserSession(refreshedAccessToken)
                 }
-            }.onFailure {
-                userPreferences.clearUserSession()
+            }.onFailure { e ->
+                // Only clear session if it's NOT a network error (e.g., token expired/invalid)
+                val isNetworkError = e is java.io.IOException || e.cause is java.io.IOException || 
+                                    e.toString().contains("Unable to resolve host")
+                if (!isNetworkError) {
+                    userPreferences.clearUserSession()
+                }
             }
         }
     }

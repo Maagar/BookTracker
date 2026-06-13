@@ -5,14 +5,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.booktracker.R
@@ -33,7 +33,7 @@ fun VolumeRating(
 
             if (isFilled) {
                 Icon(
-                    imageVector = Icons.Filled.Star,
+                    imageVector = ImageVector.vectorResource(id = R.drawable.filled_star),
                     contentDescription = "Star $i",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
